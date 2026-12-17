@@ -378,6 +378,13 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--green);b
 .sd-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
 .sd-actions button,.sd-pick{padding:8px 12px;border-radius:10px;background:var(--card);border:1.5px solid var(--line);font-size:12.5px;font-weight:700;color:var(--ink);-webkit-text-fill-color:var(--ink);position:relative;overflow:hidden;cursor:pointer;margin:0;text-transform:none;display:inline-flex;align-items:center}
 .sd-actions button.drop{color:var(--danger);-webkit-text-fill-color:var(--danger)}
+.sd-actions button.miss{color:var(--muted);-webkit-text-fill-color:var(--muted)}
+.mrow{display:flex;align-items:center;gap:12px;padding:11px 2px;border-top:1px solid var(--line)}
+.sd-score~.mrow,.section-label+.mrow{border-top:0}
+.mrow .ttitle{color:var(--muted);font-weight:500}
+.mrow-mark{width:24px;height:24px;border-radius:8px;border:2px solid var(--line);background:var(--soft-bg);display:grid;place-items:center;flex:none}
+.mrow-mark svg{width:13px;height:13px;fill:none;stroke:var(--muted);stroke-width:3;stroke-linecap:round}
+.mrow-undo{background:none;padding:6px 4px;font-size:12.5px;font-weight:700;color:var(--muted);-webkit-text-fill-color:var(--muted);flex:none}
 .sd-pick input{position:absolute;inset:0;opacity:0;min-height:0;cursor:pointer}
 .sd-tmrw{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
 .sd-star{width:34px;height:34px;border-radius:11px;background:var(--soft-bg);font-size:17px;color:var(--gold);-webkit-text-fill-color:var(--gold);padding:0;flex:none}
@@ -735,7 +742,7 @@ html.style-night .heat[style*="color:#fff"]{color:#05221a!important;-webkit-text
     </div>
   </div>
   <div class="card list-card hidden" id="cardDone">
-    <div class="sec-head" style="cursor:pointer" onclick="doneOpen=!doneOpen;render()"><h3>Done today</h3><span class="sec-count" id="doneCount"></span><span class="chev" id="doneChev">▸</span></div>
+    <div class="sec-head" style="cursor:pointer" onclick="doneOpen=!doneOpen;render()"><h3 id="doneTitle">Done today</h3><span class="sec-count" id="doneCount"></span><span class="chev" id="doneChev">▸</span></div>
     <div id="doneList"></div>
   </div>
   <button type="button" class="shutdown-link" id="shutdownLink" onclick="openShutdown()"><svg class="ic" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11z"/></svg> Evening shutdown</button>
@@ -1030,6 +1037,7 @@ function getWeekSummary(weekStart){
       let entry={name:h.name,role:h.role,kind:"Habit",day:dayShort};
       (h.done?completed:missed).push(entry);
     });
+    missedTasksOn(todayStr).forEach(t=>missed.push({name:t.name,role:t.role,kind:"Task",day:dayShort}));
   }
   let total=completed.length+missed.length;
   let pct=total?Math.round((completed.length/total)*100):0;
@@ -1516,6 +1524,7 @@ function toggleHabit(id){
   if(!h)return;
   h.done=!h.done;
   if(h.done){
+    delete h.missedOn;
     h.streak=(h.streak||0)+1;
     if(h.autoWeekly)h.lastCompletedWeek=weekStartStr(localToday());
   }else{
@@ -1549,6 +1558,61 @@ function deleteHabit(id){
 }
 
 function goalClosed(g){return !!(g.done||g.missed);}
+
+// ---------- Missed today: closing out tasks and habits that didn't happen ----------
+// Missed tasks leave the list right away (a repeating one jumps to its next date) and are
+// kept in data.missedLog[date] so the day's record still counts them as not done.
+function missedTasksOn(dateStr){return ((data.missedLog||{})[dateStr]||{}).tasks||[];}
+function habitMissedToday(h){return !h.done&&h.missedOn===localToday();}
+function habitOpen(h){return !h.done&&!habitMissedToday(h);}
+function missTask(id){
+  let t=(data.tasks||[]).find(x=>x.id===id);
+  if(!t)return;
+  captureUndo();
+  let today=localToday();
+  data.missedLog=data.missedLog||{};
+  let day=data.missedLog[today]=data.missedLog[today]||{tasks:[]};
+  day.tasks.push({id:t.id,name:t.name,role:t.role,dim:dimOf(t),quad:t.quad||null,big:!!t.big,goalId:t.goalId||null,done:false,missed:true,orig:JSON.parse(JSON.stringify(t))});
+  if(t.repeat&&t.repeat!=="none"){
+    t.date=advanceRepeatTo(nextRepeatDate(today,t.repeat,t.repeatDays),t,localToday(1));
+    t.big=false;
+  }else{
+    data.tasks=data.tasks.filter(x=>x.id!==id);
+  }
+  save();render();
+  if(document.getElementById("modalBg")?.classList.contains("open")&&sdOpen)renderShutdown();
+  notify(t.repeat&&t.repeat!=="none"?"Marked missed. It's back on its next date.":"Marked missed. It stays in today's record.",false,true);
+}
+function missHabit(id){
+  let h=(data.habits||[]).find(x=>x.id===id);
+  if(!h||h.done)return;
+  captureUndo();
+  h.missedOn=localToday();h.big=false;
+  save();render();
+  if(document.getElementById("modalBg")?.classList.contains("open")&&sdOpen)renderShutdown();
+  notify("Marked missed for today.",false,true);
+}
+function reopenMissedTask(id){
+  let today=localToday(),list=missedTasksOn(today),e=list.find(x=>x.id===id);
+  if(!e)return;
+  data.missedLog[today].tasks=list.filter(x=>x!==e);
+  let t=(data.tasks||[]).find(x=>x.id===id);
+  if(t){t.date=e.orig.date&&e.orig.date<today?e.orig.date:today;}
+  else data.tasks.push(Object.assign({},e.orig,{done:false}));
+  save();render();
+  if(document.getElementById("modalBg")?.classList.contains("open")&&sdOpen)renderShutdown();
+}
+function reopenMissedHabit(id){
+  let h=(data.habits||[]).find(x=>x.id===id);
+  if(!h)return;
+  delete h.missedOn;
+  save();render();
+  if(document.getElementById("modalBg")?.classList.contains("open")&&sdOpen)renderShutdown();
+}
+function missedRowHtml(kind,item){
+  let st=roleStyle(item.role);
+  return `<div class="mrow" style="--rc:${st.color}"><span class="mrow-mark">${MISS_SVG}</span><div style="flex:1;min-width:0"><div class="ttitle">${esc(item.name)}</div><div class="tmeta">Missed${item.role?` · ${esc(item.role)}`:""}</div></div><button type="button" class="mrow-undo" onclick="${kind==="task"?"reopenMissedTask":"reopenMissedHabit"}(${item.id})">Reopen</button></div>`;
+}
 function toggleGoal(id){
   let g=(data.goals||[]).find(x=>x.id===id);
   if(!g)return;
@@ -1561,9 +1625,10 @@ function toggleGoal(id){
 function markGoalMissed(id){
   let g=(data.goals||[]).find(x=>x.id===id);
   if(!g)return;
+  captureUndo();
   g.missed=true;g.done=false;
   save();render();
-  notify("Marked missed. It'll show in this week's review.",()=>{g.missed=false;save();render();});
+  notify("Marked missed. It'll show in this week's review.",false,true);
 }
 function reopenGoal(id){
   let g=(data.goals||[]).find(x=>x.id===id);
@@ -1684,6 +1749,7 @@ function closeModal(force){
   if(modalLocked&&!force)return;
   let bg=document.getElementById("modalBg");
   if(!bg.classList.contains("open"))return;
+  sdOpen=false;
   if(wizardFirstRun&&!data.profile.onboarded){
     wizardFirstRun=false;
     data.profile.onboarded=true;
@@ -3212,7 +3278,8 @@ function render(){
 
   let todayTasks=activeTasksToday();
   let todayHabits=visibleHabitsToday();
-  let totalItems=todayTasks.length+todayHabits.length;
+  let missedT=missedTasksOn(todayStr),missedH=todayHabits.filter(habitMissedToday);
+  let totalItems=todayTasks.length+todayHabits.length+missedT.length;
   let doneItems=todayTasks.filter(t=>t.done).length+todayHabits.filter(h=>h.done).length;
   let pct=totalItems?Math.round((doneItems/totalItems)*100):0;
   let cap=Number(p.bigCap)||3;
@@ -3221,7 +3288,7 @@ function render(){
   // Hero: progress ring + the single next thing to do
   let allBig=getOrderedBig3Items();
   let bigDone=allBig.filter(x=>x.item.done).length;
-  let next=nextUpItem(todayTasks,todayHabits);
+  let next=nextUpItem(todayTasks,todayHabits.filter(habitOpen));
   let C=2*Math.PI*30;
   let heroEl=document.getElementById("heroCard");
   heroEl.className="card hero2 tod-"+timeOfDay();
@@ -3284,7 +3351,7 @@ function render(){
     ?scheduled.map(t=>renderTaskRow(t,{})).join("")
     :dimFilter?filtEmpty:`<div class="empty">Nothing else on the clock today.</div>`;
 
-  let openHabits=todayHabits.filter(h=>!h.big&&!h.done&&passesDimFilter(h));
+  let openHabits=todayHabits.filter(h=>!h.big&&habitOpen(h)&&passesDimFilter(h));
   document.getElementById("habitsCount").textContent=openHabits.length||"";
   document.getElementById("todayHabits").innerHTML=openHabits.length
     ?openHabits.map(h=>renderHabitRow(h)).join("")
@@ -3297,10 +3364,12 @@ function render(){
     :dimFilter?filtEmpty:`<div class="empty">No other tasks today.</div>`;
 
   let doneList=[...todayTasks.filter(t=>t.done&&!t.big).map(t=>({type:"task",item:t})),...todayHabits.filter(h=>h.done&&!h.big).map(h=>({type:"habit",item:h}))].filter(x=>passesDimFilter(x.item));
-  document.getElementById("cardDone").classList.toggle("hidden",!doneList.length);
-  document.getElementById("doneCount").textContent=doneList.length;
+  let missedList=[...missedT.map(t=>({type:"task",item:t})),...missedH.map(h=>({type:"habit",item:h}))].filter(x=>passesDimFilter(x.item));
+  document.getElementById("cardDone").classList.toggle("hidden",!doneList.length&&!missedList.length);
+  document.getElementById("doneTitle").textContent=missedList.length?(doneList.length?"Done & missed today":"Missed today"):"Done today";
+  document.getElementById("doneCount").textContent=doneList.length+missedList.length;
   document.getElementById("doneChev").textContent=doneOpen?"▾":"▸";
-  document.getElementById("doneList").innerHTML=doneOpen?doneList.map(x=>x.type==="task"?renderTaskRow(x.item,{}):renderHabitRow(x.item,{})).join(""):"";
+  document.getElementById("doneList").innerHTML=doneOpen?doneList.map(x=>x.type==="task"?renderTaskRow(x.item,{}):renderHabitRow(x.item,{})).join("")+missedList.map(x=>missedRowHtml(x.type,x.item)).join(""):"";
 
   let container=document.getElementById("todaySections");
   let cardMap={big3:"cardBig3",agenda:"cardAgenda",habits:"cardTodayHabits",other:"cardOther"};
@@ -3626,7 +3695,7 @@ function celebrateIfEarned(){
   let today=localToday();
   let big=getOrderedBig3Items();
   let tasks=activeTasksToday(),habits=visibleHabitsToday();
-  let total=tasks.length+habits.length;
+  let total=tasks.length+habits.length+missedTasksOn(today).length;
   let done=tasks.filter(t=>t.done).length+habits.filter(h=>h.done).length;
   if(total&&done===total&&celebrated.all!==today){
     celebrated.all=today;celebrated.big3=today;
@@ -3744,7 +3813,7 @@ function dayPlannerCandidates(){
   let today=localToday();
   let rank=t=>({1:0,2:1}[Number(t.quad)]??2);
   let tasks=activeTasksToday().filter(t=>!t.done).sort((a,b)=>rank(a)-rank(b)||(a.time||"99").localeCompare(b.time||"99"));
-  let habits=visibleHabitsToday().filter(h=>!h.done);
+  let habits=visibleHabitsToday().filter(habitOpen);
   let sun=parseDateStr(weekStartStr(today));
   let sat=ymd(new Date(sun.getFullYear(),sun.getMonth(),sun.getDate()+6));
   let q2=(data.tasks||[]).filter(t=>!t.done&&t.date&&t.date>today&&t.date<=sat&&Number(t.quad)===2);
@@ -4390,21 +4459,25 @@ function backupPromptHtml(){
 // Evening shutdown
 // =====================================================================
 let sd={note:""};
+let sdOpen=false;
 
 function openShutdown(){
   sd={note:(data.dayNotes||{})[localToday()]||""};
+  sdOpen=true;
   renderShutdown();
 }
 
 function renderShutdown(){
   let today=localToday();
   let tasks=activeTasksToday(),habits=visibleHabitsToday();
-  let total=tasks.length+habits.length;
+  let missedT=missedTasksOn(today),missedH=habits.filter(habitMissedToday);
+  let total=tasks.length+habits.length+missedT.length;
   let doneT=tasks.filter(t=>t.done),doneH=habits.filter(h=>h.done);
   let done=doneT.length+doneH.length;
   let pct=total?Math.round(done/total*100):0;
   let open=tasks.filter(t=>!t.done);
-  let openHabits=habits.filter(h=>!h.done);
+  let openHabits=habits.filter(habitOpen);
+  let nMissed=missedT.length+missedH.length;
   let tomorrow=localToday(1);
   let tmrw=(data.tasks||[]).filter(t=>!t.done&&t.date===tomorrow);
   let tmrwBig=tmrw.filter(t=>t.big).length;
@@ -4415,20 +4488,31 @@ function renderShutdown(){
     <h2 class="sheet-h2">Close out ${esc(formatLongDate(today).split(",")[0])}</h2>
     <div class="sd-score">
       <div class="ring small"><svg viewBox="0 0 72 72"><circle cx="36" cy="36" r="30" class="ring-bg"/><circle cx="36" cy="36" r="30" class="ring-fg" style="stroke-dasharray:${2*Math.PI*30};stroke-dashoffset:${2*Math.PI*30*(1-pct/100)}"/></svg><span>${pct}<small>%</small></span></div>
-      <div style="min-width:0"><b>${done} of ${total} done</b>${wins.length?`<div class="sub">Wins: ${wins.map(w=>esc(truncate(w.name,28))).join(" · ")}</div>`:`<div class="sub">Tomorrow is a fresh start.</div>`}</div>
+      <div style="min-width:0"><b>${done} of ${total} done${nMissed?` · ${nMissed} missed`:""}</b>${wins.length?`<div class="sub">Wins: ${wins.map(w=>esc(truncate(w.name,28))).join(" · ")}</div>`:`<div class="sub">Tomorrow is a fresh start.</div>`}</div>
     </div>
 
-    <div class="section-label">Still open (${open.length})</div>
+    <div class="section-label">Still open (${open.length+openHabits.length})</div>
+    ${open.length||openHabits.length?`<div class="sub" style="margin-bottom:2px">Give each one a new day, or mark it missed so today's record is honest.</div>`:""}
     ${open.length?open.map(t=>`
       <div class="sd-item">
         <div style="min-width:0"><div class="ttitle">${esc(t.name)}</div><div class="tmeta">${rowMetaHtml([t.date<today?`<span class="m-warn">Since ${esc(formatShortDate(t.date))}</span>`:"",t.time?esc(formatTime12(t.time)):"",esc(t.role),t.repeat&&t.repeat!=="none"?"↻ repeats":""])}</div></div>
         <div class="sd-actions">
           <button type="button" onclick="sdMove(${t.id},1)">Tomorrow</button>
           <label class="sd-pick">Pick day<input type="date" min="${tomorrow}" onchange="sdMoveTo(${t.id},this.value)"></label>
+          <button type="button" class="miss" onclick="missTask(${t.id})">Missed</button>
           ${t.repeat&&t.repeat!=="none"?"":`<button type="button" class="drop" onclick="sdDrop(${t.id})">Drop</button>`}
         </div>
-      </div>`).join(""):`<div class="note-box">Nothing left open. Every task got done or a new home.</div>`}
-    ${openHabits.length?`<div class="meta" style="margin-top:8px">${openHabits.length} habit${openHabits.length>1?"s":""} not done today: ${openHabits.map(h=>esc(truncate(h.name,26))).join(", ")}. They reset tomorrow.</div>`:""}
+      </div>`).join(""):""}
+    ${openHabits.map(h=>`
+      <div class="sd-item">
+        <div style="min-width:0"><div class="ttitle">${esc(h.name)}</div><div class="tmeta">${rowMetaHtml(["Habit",esc(h.role),h.streak?`${h.streak}-day streak`:""])}</div></div>
+        <div class="sd-actions">
+          <button type="button" onclick="toggleHabit(${h.id});renderShutdown()">Did it</button>
+          <button type="button" class="miss" onclick="missHabit(${h.id})">Missed</button>
+        </div>
+      </div>`).join("")}
+    ${!open.length&&!openHabits.length?`<div class="note-box">Nothing left open. Everything got done, a new day, or an honest "missed."</div>`:""}
+    ${nMissed?`<div class="section-label">Missed today (${nMissed})</div>${missedT.map(t=>missedRowHtml("task",t)).join("")}${missedH.map(h=>missedRowHtml("habit",h)).join("")}`:""}
 
     <div class="section-label">One line about today</div>
     <textarea id="sdNote" placeholder="What mattered today? What would you do differently?" style="min-height:70px" oninput="sd.note=this.value">${esc(sd.note)}</textarea>
@@ -4470,6 +4554,7 @@ function finishShutdown(){
   if(note)data.dayNotes[localToday()]=note;else delete data.dayNotes[localToday()];
   data.profile.shutdownDate=localToday();
   save();
+  sdOpen=false;
   closeModal();
   render();
   notify("Shutdown complete. Rest well.");
@@ -4488,6 +4573,7 @@ function goalProgress(g){
     (h.habits||[]).filter(x=>x.goalId===g.id).forEach(x=>{total++;if(x.done)done++;});
   });
   (data.tasks||[]).filter(t=>t.goalId===g.id&&t.date&&t.date>=today&&t.date<=days[6]).forEach(t=>{total++;if(t.done)done++;});
+  missedTasksOn(today).filter(t=>t.goalId===g.id).forEach(()=>total++);
   (data.habits||[]).filter(h=>h.goalId===g.id).forEach(h=>{
     days.filter(d=>d>=today).forEach(d=>{if(isHabitScheduledOn(h,d)){total++;if(d===today&&h.done)done++;}});
   });
@@ -4950,7 +5036,8 @@ const GUIDE=[
    lead:"A few minutes at the end of the day to close the loops, so unfinished work doesn't follow you around all evening.",
    sections:[
     ["Why it helps","Unfinished tasks tend to stay on your mind until you make a decision about them. Giving each open item a clear next step (tomorrow, a specific day, or dropping it) lets you actually stop thinking about work."],
-    ["The steps","<ul><li>See what you got done today.</li><li>Decide on each open task: Tomorrow, Pick day, or Drop.</li><li>Write one line about the day. You'll see it later in Review.</li><li>Preview tomorrow and pre-pick its Big 3.</li></ul>"],
+    ["The steps","<ul><li>See what you got done today.</li><li>Decide on each open task: Tomorrow, Pick day, Missed, or Drop. For each open habit: Did it or Missed.</li><li>Write one line about the day. You'll see it later in Review.</li><li>Preview tomorrow and pre-pick its Big 3.</li></ul>"],
+    ["Missed vs. Drop","<b>Missed</b> means it should have happened today and didn't. It leaves your list but stays in today's record, so your progress and Review stay honest. A repeating task moves to its next date. <b>Drop</b> means it no longer matters, so it's removed without counting against the day. Missing something isn't failing. Seeing what slips is how you learn what to plan differently."],
     ["When","After 6 PM, Today shows a shutdown card. Any other time, use the link at the bottom of Today."]
    ],tryIt:{label:"Start a shutdown",action:"openShutdown()"}},
 
@@ -5423,6 +5510,7 @@ function migrate(){
   data.roleDims=data.roleDims||{};
   data.goalArchive=data.goalArchive||[];
   data.dayNotes=data.dayNotes||{};
+  data.missedLog=data.missedLog||{};
   data.mission=Object.assign({text:"",values:[],prompts:{},updated:""},data.mission||{});
   if(!Array.isArray(data.mission.values))data.mission.values=[];
 }
@@ -5447,7 +5535,8 @@ function normalize(){
   if(lastDate<todayStr){
     let prevTasks=(data.tasks||[]).filter(t=>(!t.date||t.date<=lastDate));
     let prevHabits=(data.habits||[]).filter(h=>isHabitScheduledOn(h,lastDate));
-    let total=prevTasks.length+prevHabits.length;
+    let prevMissed=missedTasksOn(lastDate).map(({orig,...e})=>e);
+    let total=prevTasks.length+prevHabits.length+prevMissed.length;
     let done=prevTasks.filter(t=>t.done).length+prevHabits.filter(h=>h.done).length;
     if(total>0){
       data.history=data.history||[];
@@ -5457,8 +5546,8 @@ function normalize(){
           done,
           total,
           pct:Math.round((done/total)*100),
-          tasks:prevTasks.map(t=>({id:t.id,name:t.name,role:t.role,dim:dimOf(t),quad:t.quad||null,big:!!t.big,goalId:t.goalId||null,done:!!t.done})),
-          habits:prevHabits.map(h=>({id:h.id,name:h.name,role:h.role,dim:dimOf(h),goalId:h.goalId||null,done:!!h.done}))
+          tasks:prevTasks.map(t=>({id:t.id,name:t.name,role:t.role,dim:dimOf(t),quad:t.quad||null,big:!!t.big,goalId:t.goalId||null,done:!!t.done})).concat(prevMissed),
+          habits:prevHabits.map(h=>Object.assign({id:h.id,name:h.name,role:h.role,dim:dimOf(h),goalId:h.goalId||null,done:!!h.done},h.missedOn===lastDate&&!h.done?{missed:true}:{}))
         });
       }
     }
@@ -5497,6 +5586,9 @@ function normalize(){
         h.done=false;
       }
     });
+    // The record is written; drop processed missed logs and marks
+    Object.keys(data.missedLog||{}).forEach(k=>{if(k<todayStr)delete data.missedLog[k];});
+    (data.habits||[]).forEach(h=>{if(h.missedOn&&h.missedOn<todayStr)delete h.missedOn;});
     data.currentDate=todayStr;
     saveQuiet();
   }
