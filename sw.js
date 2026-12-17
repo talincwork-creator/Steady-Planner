@@ -1,6 +1,6 @@
 // Steady Planner service worker: lets the installed app open with no connection.
 // The app page is served network-first (so updates arrive), with the cached copy as the fallback.
-const CACHE = "steady-v2";
+const CACHE = "steady-v3";
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icons/apple-touch-icon.png", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/favicon-32.png"];
 
 self.addEventListener("install", e => {

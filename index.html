@@ -492,6 +492,11 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--green);b
 .goal2-body{flex:1;min-width:0}
 .goal2-name{font-size:14.5px;font-weight:600;line-height:1.3}
 .goal2.achieved .goal2-name{text-decoration:line-through;color:var(--muted);font-weight:500}
+.goal2.missed .goal2-name{color:var(--muted);font-weight:500}
+.goal2.missed .goal2-hint{color:var(--muted);-webkit-text-fill-color:var(--muted)}
+.goal2-check.miss{border-color:var(--line);background:var(--soft-bg)}
+.goal2-check.miss svg{opacity:1;stroke:var(--muted)}
+.wp-mini.wp-miss{width:auto;padding:0 9px;font-size:11.5px;font-weight:700}
 .goal2-hint{font-size:12px;color:var(--warn-ink);margin-top:3px;font-weight:600}
 .goal2 .gp{margin-top:6px}
 .role2 .gp-bar i,.goal-big .gp-bar i,[style*="--rc"] .gp-bar i{background:var(--rc,var(--green))}
@@ -733,7 +738,7 @@ html.style-night .heat[style*="color:#fff"]{color:#05221a!important;-webkit-text
     <div class="sec-head" style="cursor:pointer" onclick="doneOpen=!doneOpen;render()"><h3>Done today</h3><span class="sec-count" id="doneCount"></span><span class="chev" id="doneChev">▸</span></div>
     <div id="doneList"></div>
   </div>
-  <button type="button" class="shutdown-link" onclick="openShutdown()"><svg class="ic" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11z"/></svg> Evening shutdown</button>
+  <button type="button" class="shutdown-link" id="shutdownLink" onclick="openShutdown()"><svg class="ic" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11z"/></svg> Evening shutdown</button>
   <div class="dim-filter-wrap"><div class="sub" style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;margin:6px 2px 6px">Filter by well-being</div><div class="dim-bar" id="todayDimBar"></div></div>
 </section>
 
@@ -1053,7 +1058,9 @@ function renderReflectWeekPreview(){
   if(!box||!sel)return;
   let summary=getWeekSummary(sel.value);
   let goalsDone=goalsCompletedInWeek(sel.value);
-  let goalsHtml=goalsDone.length?`<div class="wk-goals"><div class="eyebrow">Goals achieved</div>${goalsDone.map(g=>`<div class="wk-item">${roleBadge(g.role,22)}<span style="flex:1;min-width:0">${esc(g.name)}</span></div>`).join("")}</div>`:"";
+  let goalsMissed=goalsMissedInWeek(sel.value);
+  let goalList=(label,list)=>list.length?`<div class="wk-goals"><div class="eyebrow">${label}</div>${list.map(g=>`<div class="wk-item">${roleBadge(g.role,22)}<span style="flex:1;min-width:0">${esc(g.name)}</span></div>`).join("")}</div>`:"";
+  let goalsHtml=goalList("Goals achieved",goalsDone)+goalList("Goals missed: what got in the way?",goalsMissed);
   box.innerHTML=`<div class="wk-box">${renderWeekItemsHtml(summary)}${goalsHtml}</div>`;
 }
 
@@ -1089,22 +1096,24 @@ function populateReviewWeekOptions(){
   renderReflectWeekPreview();
 }
 
-function goalsCompletedInWeek(weekStart){
+function goalsClosedInWeek(weekStart){
   let list=(data.goalArchive||[]).filter(g=>g.week===weekStart);
-  if(weekStart===data.goalsWeek)list=list.concat((data.goals||[]).filter(g=>g.done));
+  if(weekStart===data.goalsWeek)list=list.concat((data.goals||[]).filter(goalClosed));
   return list;
 }
+function goalsCompletedInWeek(weekStart){return goalsClosedInWeek(weekStart).filter(g=>g.done);}
+function goalsMissedInWeek(weekStart){return goalsClosedInWeek(weekStart).filter(g=>g.missed);}
 
-// Weekly goals are week-scoped: when a new week starts, completed goals are archived
+// Weekly goals are week-scoped: when a new week starts, achieved and missed goals are archived
 // (they still show in that week's reflection) and unfinished goals carry forward.
 function rolloverGoalsWeek(){
   let curWk=weekStartStr(localToday());
   if(!data.goalsWeek){data.goalsWeek=curWk;saveQuiet();return;}
   if(data.goalsWeek===curWk)return;
-  let done=(data.goals||[]).filter(g=>g.done);
+  let closed=(data.goals||[]).filter(goalClosed);
   data.goalArchive=data.goalArchive||[];
-  done.forEach(g=>data.goalArchive.unshift(Object.assign({},g,{week:data.goalsWeek})));
-  data.goals=(data.goals||[]).filter(g=>!g.done);
+  closed.forEach(g=>data.goalArchive.unshift(Object.assign({},g,{week:data.goalsWeek})));
+  data.goals=(data.goals||[]).filter(g=>!goalClosed(g));
   data.goalsWeek=curWk;
   saveQuiet();
 }
@@ -1458,7 +1467,7 @@ function fillGoals(roleSelectId,goalSelectId,selectedGoalId=""){
   let goalEl=document.getElementById(goalSelectId);
   if(!roleEl||!goalEl)return;
   let role=roleEl.value;
-  let goals=(data.goals||[]).filter(g=>g.role===role&&!g.done);
+  let goals=(data.goals||[]).filter(g=>g.role===role&&!goalClosed(g));
   goalEl.innerHTML=`<option value="">None</option>`+goals.map(g=>`<option value="${g.id}" ${String(g.id)===String(selectedGoalId)?"selected":""}>${esc(g.name)}</option>`).join("");
 }
 
@@ -1539,12 +1548,28 @@ function deleteHabit(id){
   notify("Habit deleted.",false,true);
 }
 
+function goalClosed(g){return !!(g.done||g.missed);}
 function toggleGoal(id){
   let g=(data.goals||[]).find(x=>x.id===id);
   if(!g)return;
   g.done=!g.done;
+  if(g.done)g.missed=false;
   save();
   render();
+}
+// Close a goal out honestly: it didn't happen this week. It's kept for the weekly review.
+function markGoalMissed(id){
+  let g=(data.goals||[]).find(x=>x.id===id);
+  if(!g)return;
+  g.missed=true;g.done=false;
+  save();render();
+  notify("Marked missed. It'll show in this week's review.",()=>{g.missed=false;save();render();});
+}
+function reopenGoal(id){
+  let g=(data.goals||[]).find(x=>x.id===id);
+  if(!g)return;
+  g.missed=false;g.done=false;
+  save();render();
 }
 
 function toggleTemplateSelect(id){
@@ -3228,7 +3253,10 @@ function render(){
   if(!allBig.length&&p.plannedDate!==todayStr&&totalItems){
     prompts+=`<div class="prompt-card" onclick="openDayPlanner()"><div class="prompt-ic">${ic("sun",20)}</div><div style="flex:1;min-width:0"><b>Plan your day</b><div class="sub">Pick your Big 3 in under a minute.</div></div><span class="chev">›</span></div>`;
   }
-  if(new Date().getHours()>=18&&p.shutdownDate!==todayStr&&totalItems){
+  let shutdownPrompt=new Date().getHours()>=18&&p.shutdownDate!==todayStr&&totalItems;
+  // The bottom link is the any-time entry; hide it while the evening card is showing
+  document.getElementById("shutdownLink")?.classList.toggle("hidden",!!shutdownPrompt);
+  if(shutdownPrompt){
     prompts+=`<div class="prompt-card night" onclick="openShutdown()"><div class="prompt-ic">${ic("moon",20)}</div><div style="flex:1;min-width:0"><b>Shut down your day</b><div class="sub">Clear what's open, note the day, and preview tomorrow.</div></div><span class="chev">›</span></div>`;
   }
   prompts=backupPromptHtml()+prompts;
@@ -3297,8 +3325,10 @@ function render(){
     let st=roleStyle(role);
     let rNote=data.roleNotes&&data.roleNotes[role];
     let roleGoals=(data.goals||[]).filter(g=>g.role===role);
-    let activeGoals=roleGoals.filter(g=>!g.done);
-    let doneGoals=roleGoals.filter(g=>g.done);
+    let activeGoals=roleGoals.filter(g=>!goalClosed(g));
+    let doneGoals=roleGoals.filter(goalClosed);
+    let nHit=doneGoals.filter(g=>g.done).length,nMiss=doneGoals.length-nHit;
+    let closedLabel=[nHit?`${nHit} achieved`:"",nMiss?`${nMiss} missed`:""].filter(Boolean).join(" · ")+" this week";
     let collapsed=!(data.collapsedGoals&&data.collapsedGoals[role]===false);
     return `<div class="card role2" style="--rc:${st.color}" data-role-idx="${rIdx}" ${reorderMode?'draggable="true"':""}>
       <div class="role2-head">
@@ -3309,8 +3339,10 @@ function render(){
       </div>
       ${activeGoals.map(g=>goalRowHtml(g,role)).join("")}
       ${!activeGoals.length?`<button type="button" class="goal-empty" onclick="openGoalModal(${jsq(role)})">+ Add a goal for this week</button>`:""}
-      ${doneGoals.length?`<button type="button" class="goal-toggle-link" onclick="data.collapsedGoals=data.collapsedGoals||{};data.collapsedGoals[${jsq(role)}]=!collapsed?true:false;saveQuiet();render()">${collapsed?"▸":"▾"} ${doneGoals.length} achieved this week</button>
-        ${!collapsed?doneGoals.map(g=>`<div class="goal2 achieved"><button type="button" class="goal2-check on" onclick="toggleGoal(${g.id})" aria-label="Undo achieved">${CHECK_SVG}</button><div class="goal2-body"><div class="goal2-name">${esc(g.name)}</div></div></div>`).join(""):""}`:""}
+      ${doneGoals.length?`<button type="button" class="goal-toggle-link" onclick="data.collapsedGoals=data.collapsedGoals||{};data.collapsedGoals[${jsq(role)}]=!collapsed?true:false;saveQuiet();render()">${collapsed?"▸":"▾"} ${closedLabel}</button>
+        ${!collapsed?doneGoals.map(g=>g.missed
+          ?`<div class="goal2 missed"><button type="button" class="goal2-check miss" onclick="reopenGoal(${g.id})" aria-label="Reopen goal">${MISS_SVG}</button><div class="goal2-body"><div class="goal2-name">${esc(g.name)}</div><div class="goal2-hint">Missed · tap the mark to reopen</div></div></div>`
+          :`<div class="goal2 achieved"><button type="button" class="goal2-check on" onclick="toggleGoal(${g.id})" aria-label="Undo achieved">${CHECK_SVG}</button><div class="goal2-body"><div class="goal2-name">${esc(g.name)}</div></div></div>`).join(""):""}`:""}
     </div>`;
   }).join(""):`<div class="empty">Add your first life role to get started.</div>`;
   document.getElementById("rolesList").classList.toggle("reordering",reorderMode);
@@ -3890,7 +3922,7 @@ function renderQAControls(){
     ?`Try: <i>Call mom tomorrow 5pm #${esc((data.roles[0]||"role").split(/\s/)[0].toLowerCase())} *</i> &nbsp;·&nbsp; <b>*</b> adds it to Big 3`
     :`Pick how often below, then press Enter.`;
   let d=dimById(e.dim)||dimById((data.roleDims||{})[e.role]);
-  let goals=(data.goals||[]).filter(g=>g.role===e.role&&!g.done);
+  let goals=(data.goals||[]).filter(g=>g.role===e.role&&!goalClosed(g));
   let goal=goals.find(g=>g.id===e.goalId);
   let chips=[];
   if(qa.mode==="task"){
@@ -4045,7 +4077,7 @@ function renderWeekPlanner(){
     `;
     nav=`<button type="button" class="mini-btn" onclick="wp.step=1;renderWeekPlanner()">← Back</button><button type="button" class="btn" onclick="wp.step=3;renderWeekPlanner()">Schedule big rocks →</button>`;
   }else if(step===3){
-    let goals=(data.goals||[]).filter(g=>!g.done);
+    let goals=(data.goals||[]).filter(g=>!goalClosed(g));
     body=`
       <h2 class="sheet-h2">Put the big rocks in first</h2>
       <div class="sub">Give each goal a next action and a day. These go in as Quadrant II tasks.</div>
@@ -4053,7 +4085,7 @@ function renderWeekPlanner(){
     `;
     nav=`<button type="button" class="mini-btn" onclick="wp.step=2;renderWeekPlanner()">← Back</button><button type="button" class="btn" onclick="wp.step=4;renderWeekPlanner()">Review →</button>`;
   }else{
-    let goals=(data.goals||[]).filter(g=>!g.done);
+    let goals=(data.goals||[]).filter(g=>!goalClosed(g));
     let days=wpWeekDays();
     let weekTasks=(data.tasks||[]).filter(t=>t.date>=days[0]&&t.date<=days[6]&&!t.done);
     let unscheduled=goals.filter(g=>!wpTasksThisWeek(g.id).length);
@@ -4076,14 +4108,15 @@ function renderWeekPlanner(){
 
 function wpRoleHtml(i){
   let role=data.roles[i];
-  let goals=(data.goals||[]).filter(g=>g.role===role&&!g.done);
+  let goals=(data.goals||[]).filter(g=>g.role===role&&!goalClosed(g));
   let done=(data.goals||[]).filter(g=>g.role===role&&g.done);
+  let missed=(data.goals||[]).filter(g=>g.role===role&&g.missed);
   let note=(data.roleNotes||{})[role];
   return `
     <div class="row"><strong>${esc(role)}</strong>${dimPill({role})}</div>
     ${note?`<div class="meta" style="margin-top:2px">${esc(truncate(note,110))}</div>`:""}
-    ${goals.map(g=>`<div class="wp-goal-line"><span style="flex:1;min-width:0">${esc(g.name)}</span><button type="button" class="wp-mini" title="Mark achieved" onclick="wpGoalDone(${g.id},${i})">✓</button><button type="button" class="wp-mini" title="Remove" onclick="wpGoalDel(${g.id},${i})">✕</button></div>`).join("")}
-    ${done.length?`<div class="meta" style="margin-top:6px">✓ ${done.length} achieved this week</div>`:""}
+    ${goals.map(g=>`<div class="wp-goal-line"><span style="flex:1;min-width:0">${esc(g.name)}</span><button type="button" class="wp-mini" title="Mark achieved" onclick="wpGoalDone(${g.id},${i})">✓</button><button type="button" class="wp-mini wp-miss" title="Mark missed" onclick="wpGoalMissed(${g.id},${i})">Missed</button><button type="button" class="wp-mini" title="Remove" onclick="wpGoalDel(${g.id},${i})">✕</button></div>`).join("")}
+    ${done.length||missed.length?`<div class="meta" style="margin-top:6px">${[done.length?`${done.length} achieved`:"",missed.length?`${missed.length} missed`:""].filter(Boolean).join(" · ")} this week</div>`:""}
     <div style="display:flex;gap:6px;margin-top:8px"><input id="wpGoalIn_${i}" placeholder="Add a goal for this week…" style="min-height:40px" enterkeyhint="done" onkeydown="if(event.key==='Enter'){event.preventDefault();wpAddGoal(${i});}"><button type="button" class="mini-btn" style="flex:none" onclick="wpAddGoal(${i})">Add</button></div>
   `;
 }
@@ -4102,6 +4135,12 @@ function wpAddGoal(i){
 function wpGoalDone(id,i){
   let g=data.goals.find(x=>x.id===id);
   if(g){g.done=true;save();render();}
+  document.getElementById("wpRole_"+i).innerHTML=wpRoleHtml(i);
+}
+
+function wpGoalMissed(id,i){
+  let g=data.goals.find(x=>x.id===id);
+  if(g){g.missed=true;g.done=false;save();render();}
   document.getElementById("wpRole_"+i).innerHTML=wpRoleHtml(i);
 }
 
@@ -4781,7 +4820,8 @@ function openGoalSheet(id){
     ${!habits.length&&!tasks.length?`<div class="sub" style="padding:6px 0">Nothing linked yet.</div>`:""}
     <button type="button" class="mini-btn" style="margin-top:10px" onclick="closeModal();openQuickAdd({role:${jsq(g.role)},goalId:${g.id}})">+ Add an action</button>
     <div class="action-grid">
-      <button type="button" onclick="toggleGoal(${g.id});closeModal()">✓ Mark achieved</button>
+      <button type="button" onclick="toggleGoal(${g.id});closeModal()">Mark achieved</button>
+      <button type="button" onclick="closeModal();markGoalMissed(${g.id})">Mark missed</button>
       <button type="button" onclick="openGoalModal(${jsq(g.role)},${g.id})">Edit goal</button>
       <button type="button" class="danger" onclick="deleteGoal(${g.id})">Delete</button>
     </div>
@@ -4803,6 +4843,7 @@ function refreshRolePicker(){
   document.querySelectorAll("#roleIcons button").forEach(b=>{b.style.setProperty("--rc",roleEdit.color);b.classList.toggle("on",b.getAttribute("onclick").includes("'"+roleEdit.icon+"'"));});
 }
 
+const MISS_SVG=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 12h10"/></svg>`;
 const LOGO_SVG=`<svg viewBox="0 0 180 180" aria-hidden="true"><defs><clipPath id="logoClip"><rect width="180" height="180" rx="40"/></clipPath></defs><g clip-path="url(#logoClip)"><rect width="180" height="180" fill="#f4ede0"/><path d="M0 36h180M0 68h180M0 100h180M0 132h180M0 164h180" stroke="#7a6446" stroke-opacity=".12" stroke-width="1.5"/><path d="M128 0h22v58l-11-10-11 10z" fill="#9a3b2f"/><path transform="translate(47.55,135.92) scale(0.06293,-0.06293)" d="M661 -31Q579 -31 520.0 -11.5Q461 8 423.5 27.0Q386 46 368 46Q348 46 335.0 34.0Q322 22 310.5 6.5Q299 -9 286.0 -21.0Q273 -33 254 -33Q233 -33 219.5 -20.5Q206 -8 201 21L132 347Q128 369 137.5 385.0Q147 401 169 408Q193 416 211.0 407.0Q229 398 242 372Q299 260 363.5 194.0Q428 128 498.0 100.0Q568 72 641 72Q743 72 802.0 125.0Q861 178 861 267Q862 325 835.0 371.5Q808 418 733.0 462.0Q658 506 511 554Q359 603 267.5 667.5Q176 732 135.0 818.0Q94 904 94 1018Q94 1139 151.5 1231.0Q209 1323 313.5 1374.5Q418 1426 558 1426Q648 1426 707.0 1407.5Q766 1389 804.0 1370.0Q842 1351 867 1351Q889 1351 901.0 1370.5Q913 1390 927.0 1409.5Q941 1429 969 1429Q991 1429 1005.5 1415.0Q1020 1401 1031 1363L1125 1035Q1133 1009 1123.5 988.5Q1114 968 1091 961Q1068 953 1049.5 962.5Q1031 972 1019 995Q957 1119 886.5 1190.5Q816 1262 741.0 1293.0Q666 1324 589 1324Q487 1324 426.5 1265.5Q366 1207 366 1113Q366 1056 392.5 1007.0Q419 958 493.0 911.5Q567 865 707 813Q862 758 953.5 694.0Q1045 630 1084.5 549.5Q1124 469 1124 365Q1124 256 1069.0 166.0Q1014 76 911.0 22.5Q808 -31 661 -31Z" fill="#24473c"/></g></svg>`;
 
 function timeOfDay(){
@@ -4859,7 +4900,7 @@ const GUIDE=[
     ["Outcomes vs. actions","Goals are the result you want (a lagging measure). Tasks and habits are what you do to get there (leading measures). You can't control a result directly, but you can control your actions, so Steady asks you to link actions to each goal."],
     ["Why weekly","A day is too short to make progress on anything big, and a month is too long to stay honest. A week is long enough to accomplish something real and short enough to correct course."],
     ["Writing good ones","<ul><li>Make it finishable this week.</li><li>Make it specific enough that you'll know when it's done.</li><li>One or two per role. Some roles can sit out a week.</li></ul>"],
-    ["Progress bars","Every goal shows how many of this week's linked actions are done. A goal with no actions gets a prompt to add one. A goal without a next action is just a wish. At the start of each week, achieved goals are archived (they still appear in that week's reflection) and unfinished ones carry forward."]
+    ["Progress bars","Every goal shows how many of this week's linked actions are done. A goal with no actions gets a prompt to add one. A goal without a next action is just a wish. If a week ends and a goal didn't happen, open it and tap <b>Mark missed</b> instead of letting it quietly carry forward. Missed goals show up in that week's reflection so you can ask what got in the way. At the start of each week, achieved and missed goals are archived and anything still open carries forward."]
    ],tryIt:{label:"Add a goal",action:"openWeekPlanner();wp.step=2;renderWeekPlanner()"}},
 
   {id:"weekplan",group:"The system",ic:"calendar",kicker:"Habit 3",title:"Weekly planning and big rocks",
@@ -4910,7 +4951,7 @@ const GUIDE=[
    sections:[
     ["Why it helps","Unfinished tasks tend to stay on your mind until you make a decision about them. Giving each open item a clear next step (tomorrow, a specific day, or dropping it) lets you actually stop thinking about work."],
     ["The steps","<ul><li>See what you got done today.</li><li>Decide on each open task: Tomorrow, Pick day, or Drop.</li><li>Write one line about the day. You'll see it later in Review.</li><li>Preview tomorrow and pre-pick its Big 3.</li></ul>"],
-    ["When","After 6 PM, Today shows a shutdown prompt. The link at the bottom of Today works any time."]
+    ["When","After 6 PM, Today shows a shutdown card. Any other time, use the link at the bottom of Today."]
    ],tryIt:{label:"Start a shutdown",action:"openShutdown()"}},
 
   {id:"review",group:"The system",ic:"chart",kicker:"Learning",title:"Reflection and review",
