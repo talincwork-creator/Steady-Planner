@@ -379,6 +379,11 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--green);b
 .sd-actions button,.sd-pick{padding:8px 12px;border-radius:10px;background:var(--card);border:1.5px solid var(--line);font-size:12.5px;font-weight:700;color:var(--ink);-webkit-text-fill-color:var(--ink);position:relative;overflow:hidden;cursor:pointer;margin:0;text-transform:none;display:inline-flex;align-items:center}
 .sd-actions button.drop{color:var(--danger);-webkit-text-fill-color:var(--danger)}
 .sd-actions button.miss{color:var(--muted);-webkit-text-fill-color:var(--muted)}
+.sd-missed-ask{margin-top:9px;padding:10px 10px 2px;border-radius:12px;background:var(--card);border:1.5px solid var(--line)}
+.sd-ask-q{font-size:13px;font-weight:700;color:var(--ink)}
+.sd-missed-ask .sd-actions{margin:8px 0 8px}
+.sd-missed-ask .sd-actions button,.sd-missed-ask .sd-pick{background:var(--soft-bg);border-color:transparent}
+.sd-actions button.ask-cancel{background:none;border-color:transparent;color:var(--muted);-webkit-text-fill-color:var(--muted)}
 .mrow{display:flex;align-items:center;gap:12px;padding:11px 2px;border-top:1px solid var(--line)}
 .sd-score~.mrow,.section-label+.mrow{border-top:0}
 .mrow .ttitle{color:var(--muted);font-weight:500}
@@ -1565,15 +1570,19 @@ function goalClosed(g){return !!(g.done||g.missed);}
 function missedTasksOn(dateStr){return ((data.missedLog||{})[dateStr]||{}).tasks||[];}
 function habitMissedToday(h){return !h.done&&h.missedOn===localToday();}
 function habitOpen(h){return !h.done&&!habitMissedToday(h);}
-function missTask(id){
+function missTask(id,moveTo){
   let t=(data.tasks||[]).find(x=>x.id===id);
   if(!t)return;
   captureUndo();
+  sd.missing=null;
   let today=localToday();
   data.missedLog=data.missedLog||{};
   let day=data.missedLog[today]=data.missedLog[today]||{tasks:[]};
-  day.tasks.push({id:t.id,name:t.name,role:t.role,dim:dimOf(t),quad:t.quad||null,big:!!t.big,goalId:t.goalId||null,done:false,missed:true,orig:JSON.parse(JSON.stringify(t))});
-  if(t.repeat&&t.repeat!=="none"){
+  day.tasks.push(Object.assign({id:t.id,name:t.name,role:t.role,dim:dimOf(t),quad:t.quad||null,big:!!t.big,goalId:t.goalId||null,done:false,missed:true,orig:JSON.parse(JSON.stringify(t))},moveTo?{movedTo:moveTo}:{}));
+  let repeats=t.repeat&&t.repeat!=="none";
+  if(moveTo&&!repeats){
+    t.date=moveTo;t.big=false;
+  }else if(repeats){
     t.date=advanceRepeatTo(nextRepeatDate(today,t.repeat,t.repeatDays),t,localToday(1));
     t.big=false;
   }else{
@@ -1581,8 +1590,9 @@ function missTask(id){
   }
   save();render();
   if(document.getElementById("modalBg")?.classList.contains("open")&&sdOpen)renderShutdown();
-  notify(t.repeat&&t.repeat!=="none"?"Marked missed. It's back on its next date.":"Marked missed. It stays in today's record.",false,true);
+  notify(moveTo&&!repeats?`Marked missed and moved to ${formatShortDate(moveTo)}.`:repeats?"Marked missed. It's back on its next date.":"Marked missed and let go. It stays in today's record.",false,true);
 }
+function sdAskMissed(id){sd.missing=sd.missing===id?null:id;renderShutdown();}
 function missHabit(id){
   let h=(data.habits||[]).find(x=>x.id===id);
   if(!h||h.done)return;
@@ -1611,7 +1621,7 @@ function reopenMissedHabit(id){
 }
 function missedRowHtml(kind,item){
   let st=roleStyle(item.role);
-  return `<div class="mrow" style="--rc:${st.color}"><span class="mrow-mark">${MISS_SVG}</span><div style="flex:1;min-width:0"><div class="ttitle">${esc(item.name)}</div><div class="tmeta">Missed${item.role?` · ${esc(item.role)}`:""}</div></div><button type="button" class="mrow-undo" onclick="${kind==="task"?"reopenMissedTask":"reopenMissedHabit"}(${item.id})">Reopen</button></div>`;
+  return `<div class="mrow" style="--rc:${st.color}"><span class="mrow-mark">${MISS_SVG}</span><div style="flex:1;min-width:0"><div class="ttitle">${esc(item.name)}</div><div class="tmeta">Missed${item.movedTo?` · moved to ${esc(formatShortDate(item.movedTo))}`:""}${item.role?` · ${esc(item.role)}`:""}</div></div><button type="button" class="mrow-undo" onclick="${kind==="task"?"reopenMissedTask":"reopenMissedHabit"}(${item.id})">Reopen</button></div>`;
 }
 function toggleGoal(id){
   let g=(data.goals||[]).find(x=>x.id===id);
@@ -4462,7 +4472,7 @@ let sd={note:""};
 let sdOpen=false;
 
 function openShutdown(){
-  sd={note:(data.dayNotes||{})[localToday()]||""};
+  sd={note:(data.dayNotes||{})[localToday()]||"",missing:null};
   sdOpen=true;
   renderShutdown();
 }
@@ -4496,12 +4506,22 @@ function renderShutdown(){
     ${open.length?open.map(t=>`
       <div class="sd-item">
         <div style="min-width:0"><div class="ttitle">${esc(t.name)}</div><div class="tmeta">${rowMetaHtml([t.date<today?`<span class="m-warn">Since ${esc(formatShortDate(t.date))}</span>`:"",t.time?esc(formatTime12(t.time)):"",esc(t.role),t.repeat&&t.repeat!=="none"?"↻ repeats":""])}</div></div>
+        ${sd.missing===t.id?`
+        <div class="sd-missed-ask">
+          <div class="sd-ask-q">Missed. Reschedule it, or let it go?</div>
+          <div class="sd-actions">
+            <button type="button" onclick="missTask(${t.id},localToday(1))">Tomorrow</button>
+            <label class="sd-pick">Pick day<input type="date" min="${tomorrow}" onchange="this.value&&missTask(${t.id},this.value)"></label>
+            <button type="button" onclick="missTask(${t.id})">Let it go</button>
+            <button type="button" class="ask-cancel" onclick="sdAskMissed(${t.id})">Cancel</button>
+          </div>
+        </div>`:`
         <div class="sd-actions">
           <button type="button" onclick="sdMove(${t.id},1)">Tomorrow</button>
           <label class="sd-pick">Pick day<input type="date" min="${tomorrow}" onchange="sdMoveTo(${t.id},this.value)"></label>
-          <button type="button" class="miss" onclick="missTask(${t.id})">Missed</button>
+          <button type="button" class="miss" onclick="${t.repeat&&t.repeat!=="none"?`missTask(${t.id})`:`sdAskMissed(${t.id})`}">Missed</button>
           ${t.repeat&&t.repeat!=="none"?"":`<button type="button" class="drop" onclick="sdDrop(${t.id})">Drop</button>`}
-        </div>
+        </div>`}
       </div>`).join(""):""}
     ${openHabits.map(h=>`
       <div class="sd-item">
@@ -5037,7 +5057,7 @@ const GUIDE=[
    sections:[
     ["Why it helps","Unfinished tasks tend to stay on your mind until you make a decision about them. Giving each open item a clear next step (tomorrow, a specific day, or dropping it) lets you actually stop thinking about work."],
     ["The steps","<ul><li>See what you got done today.</li><li>Decide on each open task: Tomorrow, Pick day, Missed, or Drop. For each open habit: Did it or Missed.</li><li>Write one line about the day. You'll see it later in Review.</li><li>Preview tomorrow and pre-pick its Big 3.</li></ul>"],
-    ["Missed vs. Drop","<b>Missed</b> means it should have happened today and didn't. It leaves your list but stays in today's record, so your progress and Review stay honest. A repeating task moves to its next date. <b>Drop</b> means it no longer matters, so it's removed without counting against the day. Missing something isn't failing. Seeing what slips is how you learn what to plan differently."],
+    ["Missed vs. Drop","<b>Missed</b> means it should have happened today and didn't. It stays in today's record, so your progress and Review stay honest. For a one-time task you then choose: reschedule it (Tomorrow or Pick day) or let it go. A repeating task simply moves to its next date. <b>Drop</b> means it no longer matters, so it's removed without counting against the day. Missing something isn't failing. Seeing what slips is how you learn what to plan differently."],
     ["When","After 6 PM, Today shows a shutdown card. Any other time, use the link at the bottom of Today."]
    ],tryIt:{label:"Start a shutdown",action:"openShutdown()"}},
 
