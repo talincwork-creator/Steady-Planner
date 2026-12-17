@@ -5475,7 +5475,8 @@ if(!(window.claude&&typeof window.claude.use==="function")){
   try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist();}catch(e){}
 }
 startCloud().finally(()=>{
-  if(isFirstVisit&&!data.profile?.onboarded){wizardFirstRun=true;openStartHereWizard(true);}
+  // Show the welcome until the person sets up, imports, explores the sample, or dismisses it
+  if(!data.profile?.onboarded){wizardFirstRun=true;openStartHereWizard(true);}
 });
 checkDueReminders();
 setInterval(checkDueReminders,30000);
